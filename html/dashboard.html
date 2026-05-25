@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>EASTWEST Shuttle - Dashboard</title>
+    <link rel="stylesheet" href="../css/style.css?v=2">
+    <link rel="icon" type="image/webp" href="../img/logo.webp">
+</head>
+<body class="dashboard">
+<aside class="sidebar">
+    <div class="logo">EW Shuttle System</div>
+    <ul class="menu">
+        <li class="active"><a href="dashboard.html"><strong>Dashboard</strong></a></li>
+        <li id="accountsMenu"><a href="Account.html">Accounts</a></li>
+        <li>
+            <div class="dropdown-btn" data-action="toggleDropdown" data-target="shuttleMenu">Shuttle ▾</div>
+            <ul class="dropdown-menu" id="shuttleMenu"></ul>
+        </li>
+        <li id="recordsMenu"><a href="daily_records.html">Records</a></li>
+        <li id="employeeSearchMenu"><a href="employee_search.html">Employee Search</a></li>
+    </ul>
+    <div class="dashboard-sidebar-footer">
+        <img src="../img/sidelogo.webp" alt="EASTWEST Logo" class="sidebar-footer-logo">
+    </div>
+</aside>
+<div class="main">
+    <header class="topbar">
+        <h1>Dashboard</h1>
+        <div class="user-dropdown">
+            <button class="user-btn" data-action="toggleUserMenu">
+                <span id="currentUserDisplay">Loading...</span> ▾
+            </button>
+            <ul class="user-menu" id="userMenu">
+                <li><a href="#" id="logoutLink" data-action="logout">Logout</a></li>
+            </ul>
+        </div>
+    </header>
+    <main class="content">
+        <div class="stats-header">
+            <div>
+                <h3 style="margin: 0;">Today's Passengers: <span id="totalPassengers">0</span></h3>
+                <small style="color: #666;" id="currentDate"></small>
+            </div>
+            <div class="total-card">
+                <h3>TOTAL PASSENGERS TODAY</h3>
+                <h2 id="totalCount">0</h2>
+            </div>
+            <div>
+                <span class="realtime-badge">LIVE</span>
+            </div>
+        </div>
+
+        <section class="cards" id="cardsContainer">
+            <div class="card" data-shuttle="1">
+                <div class="card-header"><h4>Shuttle 1</h4></div>
+                <div class="card-body">
+                    <div class="card-row">
+                        <div class="card-column">
+                            <div class="card-label">PASSENGER</div>
+                            <div class="card-value" id="bus1Count">0</div>
+                        </div>
+                        <div class="card-column">
+                            <div class="card-label">STATUS</div>
+                            <div class="status status-offline" id="status1">OFFLINE</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <div id="shuttleDotsPagination" style="display: none; text-align: center; margin: 20px 0; gap: 8px; justify-content: center;"></div>
+
+        <section class="chart-box">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <h4>Today's Records — All Shuttles</h4>
+            </div>
+            <table class="lamesa" id="todayRecordsTable">
+                <thead>
+                    <tr><th>Date</th><th>Time</th><th>Shuttle No.</th><th>Employee ID</th><th>Employee Name</th></tr>
+                </thead>
+                <tbody id="todayPassengerTable">
+                    <tr><td colspan="5" style="text-align:center;color:#999;padding:20px;">Loading records...</td></tr>
+                </tbody>
+            </table>
+            <div id="recordsPagination" style="display: flex; text-align: center; margin: 15px 0; gap: 4px; justify-content: center; flex-wrap: wrap;"></div>
+        </section>
+        <section class="chart-box" style="margin-top: 20px;">
+            <h4>System Status</h4>
+            <div style="display: flex; gap: 20px; padding: 15px;">
+                <div style="flex: 1;">
+                    <h5>RFID Scanner Status</h5>
+                    <div id="scannerStatus" style="color: green; font-weight: bold;">● ACTIVE</div>
+                    <small>Client-side processing</small>
+                </div>
+                <div style="flex: 1;">
+                    <h5>Storage Status</h5>
+                    <div id="dbStatus" style="color: green; font-weight: bold;">● LOCAL</div>
+                    <small>Last Update: <span id="lastUpdate">Just now</span></small>
+                </div>
+                <div style="flex: 1;">
+                    <h5>Active Employees</h5>
+                    <div style="font-size: 24px; font-weight: bold;" id="employeeCount">0</div>
+                    <small>Registered in system</small>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script src="../js/employees.js"></script>
+<script src="../js/data.js"></script>
+<script>
+let lastRecordsHash = null;
+let allTodayRecords = [];
+let currentRecordsPage = 1;
+const RECORDS_PER_PAGE = 10;
+let currentShuttlePage = 1;
+let allShuttlesData = [];
+const SHUTTLES_PER_PAGE = 5;
+
+document.addEventListener('DOMContentLoaded', function() {
+    const user = requireAuth();
+    if (!user) return;
+
+    const today = new Date();
+    document.getElementById('currentDate').textContent = today.toLocaleDateString('en-US', {
+        year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Manila'
+    });
+
+    checkRolePermissions(user);
+    populateShuttleMenu();
+    updateDashboard();
+    setInterval(updateDashboard, 1000);
+
+    try {
+        const bc = new BroadcastChannel('rfid_scan_channel');
+        bc.onmessage = () => updateDashboard();
+    } catch (e) {}
+
+    try {
+        const bc = new BroadcastChannel('auth_channel');
+        bc.onmessage = (evt) => {
+            if (evt.data.type === 'login') updateDashboard();
+            else if (evt.data.type === 'logout') {
+                const display = document.getElementById('currentUserDisplay');
+                const currentUsername = display ? display.textContent.split('(')[0].trim() : '';
+                if (evt.data.username && evt.data.username !== currentUsername) updateDashboard();
+            }
+        };
+    } catch (e) {}
+
+    document.addEventListener('click', function(e) {
+        if (e.target.classList.contains('shuttle-dot')) {
+            currentShuttlePage = parseInt(e.target.getAttribute('data-page'), 10);
+            updateShuttleCardDisplay();
+        }
+    });
+});
+
+function updateDashboard() {
+    const today = new Date().toISOString().slice(0, 10);
+    const records = loadRecords();
+    const todayRecs = records.daily_records.filter(r => r.date === today);
+    allTodayRecords = todayRecs.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+
+    const total = allTodayRecords.length;
+    document.getElementById('totalCount').textContent = total;
+    document.getElementById('totalPassengers').textContent = total;
+
+    const employeeCount = getActiveEmployeeCount();
+    document.getElementById('employeeCount').textContent = employeeCount;
+
+    const now = new Date();
+    document.getElementById('lastUpdate').textContent = now.toLocaleTimeString('en-US', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Manila'
+    });
+
+    const shuttleCounts = {};
+    allTodayRecords.forEach(r => {
+        const no = r.shuttle_no;
+        if (!shuttleCounts[no]) shuttleCounts[no] = 0;
+        shuttleCounts[no]++;
+    });
+
+    allShuttlesData = SHUTTLES.map(s => ({
+        no: s.shuttle_no,
+        count: shuttleCounts[s.shuttle_no] || 0,
+        driver: null
+    }));
+
+    const accounts = loadAccounts();
+    allShuttlesData.forEach(s => {
+        const driver = accounts.find(a => a.role === 'Driver' && a.shuttle_no === s.no);
+        s.driver = driver || null;
+    });
+
+    allShuttlesData.sort((a, b) => {
+        const aActive = a.driver ? 1 : 0;
+        const bActive = b.driver ? 1 : 0;
+        if (aActive !== bActive) return bActive - aActive;
+        return a.no - b.no;
+    });
+
+    renderShuttleCards(allShuttlesData);
+    updateRecentRecords(allTodayRecords);
+}
+
+function renderShuttleCards(shuttles) {
+    const container = document.getElementById('cardsContainer');
+    if (!container) return;
+
+    const startIdx = (currentShuttlePage - 1) * SHUTTLES_PER_PAGE;
+    const endIdx = startIdx + SHUTTLES_PER_PAGE;
+    const pageShuttles = shuttles.slice(startIdx, endIdx);
+    const maxPage = Math.ceil(shuttles.length / SHUTTLES_PER_PAGE);
+
+    container.innerHTML = '';
+    pageShuttles.forEach(s => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.setAttribute('data-shuttle', s.no);
+        const driverName = s.driver ? s.driver.username : null;
+        const isActive = s.driver ? true : s.count > 0;
+        const statusText = driverName ? `${driverName} (${isActive ? 'ACTIVE' : 'OFFLINE'})` : (s.count > 0 ? 'ACTIVE' : 'OFFLINE');
+        card.innerHTML = `
+            <div class="card-header"><h4>Shuttle ${s.no}</h4></div>
+            <div class="card-body">
+                <div class="card-row">
+                    <div class="card-column">
+                        <div class="card-label">PASSENGER</div>
+                        <div class="card-value" id="bus${s.no}Count">${s.count}</div>
+                    </div>
+                    <div class="card-column">
+                        <div class="card-label">STATUS</div>
+                        <div class="status ${isActive ? 'status-active' : 'status-offline'}">${statusText}</div>
+                    </div>
+                </div>
+            </div>`;
+        container.appendChild(card);
+    });
+
+    const dotsDiv = document.getElementById('shuttleDotsPagination');
+    if (shuttles.length > SHUTTLES_PER_PAGE) {
+        dotsDiv.style.display = 'flex';
+        dotsDiv.innerHTML = '';
+        for (let i = 1; i <= maxPage; i++) {
+            const dot = document.createElement('button');
+            dot.className = 'shuttle-dot';
+            dot.setAttribute('data-page', i);
+            dot.style.cssText = `width:12px;height:12px;border-radius:50%;border:none;cursor:pointer;background:${i === currentShuttlePage ? '#0066cc' : '#ccc'};transition:background 0.3s;padding:0;`;
+            dot.addEventListener('mouseenter', function() { if (i !== currentShuttlePage) this.style.background = '#999'; });
+            dot.addEventListener('mouseleave', function() { this.style.background = i === currentShuttlePage ? '#0066cc' : '#ccc'; });
+            dotsDiv.appendChild(dot);
+        }
+    } else {
+        dotsDiv.style.display = 'none';
+    }
+}
+
+function updateShuttleCardDisplay() {
+    renderShuttleCards(allShuttlesData);
+}
+
+function updateRecentRecords(records) {
+    const hash = JSON.stringify(records);
+    if (lastRecordsHash === hash) return;
+    lastRecordsHash = hash;
+    allTodayRecords = records;
+
+    if (allTodayRecords.length === 0) currentRecordsPage = 1;
+    else {
+        const tp = Math.ceil(allTodayRecords.length / RECORDS_PER_PAGE);
+        if (currentRecordsPage > tp) currentRecordsPage = tp;
+    }
+
+    displayPaginatedRecords();
+    updateRecordsPagination();
+}
+
+function displayPaginatedRecords() {
+    const tbody = document.getElementById('todayPassengerTable');
+    if (!tbody) return;
+    if (!allTodayRecords || allTodayRecords.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#999;padding:20px;">No records for today.</td></tr>';
+        return;
+    }
+    const startIdx = (currentRecordsPage - 1) * RECORDS_PER_PAGE;
+    const endIdx = startIdx + RECORDS_PER_PAGE;
+    const page = allTodayRecords.slice(startIdx, endIdx);
+    let html = '';
+    page.forEach(r => {
+        const dt = new Date((r.date || '') + 'T' + (r.time || '00:00:00'));
+        const date = dt.toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Manila' });
+        const time = dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Manila' });
+        html += `<tr><td>${date}</td><td>${time}</td><td>Shuttle ${r.shuttle_no || ''}</td><td>${r.employee_id || ''}</td><td>${r.employee_name || 'Unknown'}</td></tr>`;
+    });
+    tbody.innerHTML = html;
+}
+
+function updateRecordsPagination() {
+    const div = document.getElementById('recordsPagination');
+    if (!div) return;
+    const tp = Math.ceil(allTodayRecords.length / RECORDS_PER_PAGE);
+    if (tp <= 1) { div.style.display = 'none'; return; }
+    div.style.display = 'flex';
+    div.innerHTML = '';
+    const prevBtn = document.createElement('button');
+    prevBtn.textContent = '← Previous';
+    prevBtn.style.cssText = `padding:8px 12px;margin:0 4px;border:1px solid #ddd;background:${currentRecordsPage > 1 ? '#fff' : '#f5f5f5'};cursor:${currentRecordsPage > 1 ? 'pointer' : 'not-allowed'};border-radius:4px;font-size:12px;color:${currentRecordsPage > 1 ? '#333' : '#999'};`;
+    prevBtn.disabled = currentRecordsPage <= 1;
+    prevBtn.addEventListener('click', () => { if (currentRecordsPage > 1) { currentRecordsPage--; displayPaginatedRecords(); updateRecordsPagination(); } });
+    div.appendChild(prevBtn);
+    const start = Math.max(1, currentRecordsPage - 2);
+    const end = Math.min(tp, currentRecordsPage + 2);
+    if (start > 1) {
+        const btn = document.createElement('button');
+        btn.textContent = '1';
+        btn.style.cssText = 'padding:8px 10px;margin:0 2px;border:1px solid #ddd;background:#fff;cursor:pointer;border-radius:4px;font-size:12px;';
+        btn.addEventListener('click', () => { currentRecordsPage = 1; displayPaginatedRecords(); updateRecordsPagination(); });
+        div.appendChild(btn);
+        if (start > 2) { const d = document.createElement('span'); d.textContent = '...'; d.style.cssText = 'margin:0 4px;align-self:center;'; div.appendChild(d); }
+    }
+    for (let i = start; i <= end; i++) {
+        const btn = document.createElement('button');
+        btn.textContent = i;
+        btn.style.cssText = `padding:8px 10px;margin:0 2px;border:1px solid ${i === currentRecordsPage ? '#0066cc' : '#ddd'};background:${i === currentRecordsPage ? '#0066cc' : '#fff'};color:${i === currentRecordsPage ? '#fff' : '#333'};cursor:pointer;border-radius:4px;font-size:12px;font-weight:${i === currentRecordsPage ? 'bold' : 'normal'};`;
+        btn.addEventListener('click', () => { currentRecordsPage = i; displayPaginatedRecords(); updateRecordsPagination(); });
+        div.appendChild(btn);
+    }
+    if (end < tp) {
+        if (end < tp - 1) { const d = document.createElement('span'); d.textContent = '...'; d.style.cssText = 'margin:0 4px;align-self:center;'; div.appendChild(d); }
+        const btn = document.createElement('button');
+        btn.textContent = tp;
+        btn.style.cssText = 'padding:8px 10px;margin:0 2px;border:1px solid #ddd;background:#fff;cursor:pointer;border-radius:4px;font-size:12px;';
+        btn.addEventListener('click', () => { currentRecordsPage = tp; displayPaginatedRecords(); updateRecordsPagination(); });
+        div.appendChild(btn);
+    }
+    const nextBtn = document.createElement('button');
+    nextBtn.textContent = 'Next →';
+    nextBtn.style.cssText = `padding:8px 12px;margin:0 4px;border:1px solid #ddd;background:${currentRecordsPage < tp ? '#fff' : '#f5f5f5'};cursor:${currentRecordsPage < tp ? 'pointer' : 'not-allowed'};border-radius:4px;font-size:12px;color:${currentRecordsPage < tp ? '#333' : '#999'};`;
+    nextBtn.disabled = currentRecordsPage >= tp;
+    nextBtn.addEventListener('click', () => { if (currentRecordsPage < tp) { currentRecordsPage++; displayPaginatedRecords(); updateRecordsPagination(); } });
+    div.appendChild(nextBtn);
+}
+
+function toggleDropdown(id) {
+    const menu = document.getElementById(id);
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+function toggleUserMenu() {
+    const menu = document.getElementById('userMenu');
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+window.addEventListener('click', function(e) {
+    const userBtn = document.querySelector('.user-btn');
+    const userMenu = document.getElementById('userMenu');
+    if (userBtn && userMenu && !userBtn.contains(e.target) && !userMenu.contains(e.target)) {
+        userMenu.style.display = 'none';
+    }
+});
+
+document.addEventListener('click', function(e) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.getAttribute('data-action');
+    switch(action) {
+        case 'toggleDropdown':
+            e.preventDefault();
+            toggleDropdown(el.getAttribute('data-target'));
+            break;
+        case 'toggleUserMenu':
+            e.preventDefault();
+            toggleUserMenu();
+            break;
+        case 'logout':
+            e.preventDefault();
+            if (confirm('Logout?')) {
+                const display = document.getElementById('currentUserDisplay');
+                const username = display ? display.textContent.split('(')[0].trim() : '';
+                try {
+                    const bc = new BroadcastChannel('auth_channel');
+                    bc.postMessage({type: 'logout', username});
+                    bc.close();
+                } catch (err) {}
+                clearSession();
+                window.location.href = '../index.html';
+            }
+            break;
+    }
+});
+</script>
+</body>
+</html>

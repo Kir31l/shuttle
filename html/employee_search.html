@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Employee Search - EASTWEST Shuttle</title>
+    <link rel="stylesheet" href="../css/style.css?v=2">
+    <link rel="icon" type="image/webp" href="../img/logo.webp">
+</head>
+<body class="dashboard employee-search-page">
+<aside class="sidebar">
+    <div class="logo">EW Shuttle System</div>
+    <ul class="menu">
+        <li><a href="dashboard.html"><strong>Dashboard</strong></a></li>
+        <li id="accountsMenu"><a href="Account.html">Accounts</a></li>
+        <li>
+            <div class="dropdown-btn" data-action="toggleDropdown" data-target="shuttleMenu">Shuttle ▾</div>
+            <ul class="dropdown-menu" id="shuttleMenu"></ul>
+        </li>
+        <li id="recordsMenu"><a href="daily_records.html">Records</a></li>
+        <li id="employeeSearchMenu" class="active"><a href="employee_search.html">Employee Search</a></li>
+    </ul>
+    <div class="dashboard-sidebar-footer">
+        <img src="../img/sidelogo.webp" alt="EASTWEST Logo" class="sidebar-footer-logo">
+    </div>
+</aside>
+<div class="main">
+    <header class="topbar">
+        <h1>Employee Search</h1>
+        <div class="user-dropdown">
+            <button class="user-btn" data-action="toggleUserMenu">
+                <span id="currentUserDisplay">Loading...</span> ▾
+            </button>
+            <ul class="user-menu" id="userMenu">
+                <li><a href="#" id="logoutLink" data-action="logout">Logout</a></li>
+            </ul>
+        </div>
+    </header>
+    <main class="content">
+        <div style="margin-bottom: 30px;">
+            <h2 style="margin-bottom: 10px;">Employee Directory</h2>
+            <p style="color: #666; margin: 0;">Search and view all active employees in the system</p>
+        </div>
+
+        <div class="search-container">
+            <form class="search-form" id="searchForm">
+                <div class="form-group-inline">
+                    <label for="search">Search Employee</label>
+                    <input type="text" id="search" name="q" placeholder="Enter ID, name, or RFID..." autocomplete="off">
+                </div>
+                <div class="form-group-inline">
+                    <label for="field">Search By</label>
+                    <select name="field" id="field">
+                        <option value="all">All Fields</option>
+                        <option value="id">Employee ID</option>
+                        <option value="name">Name</option>
+                        <option value="rfid">RFID Tag</option>
+                    </select>
+                </div>
+                <div>
+                    <button type="submit" class="search-btn">Search</button>
+                    <button type="button" class="clear-btn" id="clearBtn">Clear</button>
+                </div>
+            </form>
+
+            <div class="results-info" id="resultsInfo">
+                Total Active Employees: <strong id="totalCount">0</strong>
+            </div>
+        </div>
+
+        <div id="tableContainer" class="loading">Loading employees...</div>
+    </main>
+</div>
+
+<script src="../js/employees.js"></script>
+<script src="../js/data.js"></script>
+<script>
+let lastQuery = '';
+let lastField = 'all';
+const PER_PAGE = 10;
+
+document.addEventListener('DOMContentLoaded', function() {
+    const user = requireAuth();
+    if (!user) return;
+    checkRolePermissions(user);
+    populateShuttleMenu();
+    loadEmployees(1);
+
+    document.getElementById('searchForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        loadEmployees(1);
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', function() {
+        document.getElementById('search').value = '';
+        document.getElementById('field').value = 'all';
+        loadEmployees(1);
+    });
+});
+
+function getActiveEmployees() {
+    const results = [];
+    for (const key in EMPLOYEES) {
+        if (EMPLOYEES[key].status === 'active') results.push(EMPLOYEES[key]);
+    }
+    return results;
+}
+
+function searchEmployees(query, field) {
+    if (!query || query.length < 2) return getActiveEmployees();
+    const q = query.toLowerCase();
+    const results = [];
+    for (const key in EMPLOYEES) {
+        const e = EMPLOYEES[key];
+        if (e.status !== 'active') continue;
+        let match = false;
+        if (field === 'all' || field === 'id') { if (e.ashima_id.toLowerCase().includes(q)) match = true; }
+        if (field === 'all' || field === 'name') { if (e.name.toLowerCase().includes(q)) match = true; }
+        if (field === 'all' || field === 'rfid') { if (e.rfid_tag && e.rfid_tag.toLowerCase().includes(q)) match = true; }
+        if (match) results.push(e);
+    }
+    return results;
+}
+
+function loadEmployees(page) {
+    const query = document.getElementById('search').value;
+    const field = document.getElementById('field').value;
+    const all = searchEmployees(query, field);
+    const totalRecords = all.length;
+    const totalPages = getTotalPages(all, PER_PAGE);
+    const pageEmployees = paginate(all, page, PER_PAGE);
+
+    const info = document.getElementById('resultsInfo');
+    if (query) {
+        const fieldText = field !== 'all' ? ` in ${field === 'id' ? 'Employee ID' : field === 'name' ? 'Name' : 'RFID Tag'}` : '';
+        info.innerHTML = `Found <strong>${totalRecords}</strong> employee(s) matching "${query}"${fieldText}`;
+    } else {
+        info.innerHTML = `Total Active Employees: <strong>${totalRecords}</strong>`;
+    }
+
+    renderTable(pageEmployees, totalPages, page);
+}
+
+function renderTable(employees, totalPages, page) {
+    const container = document.getElementById('tableContainer');
+    if (!employees || employees.length === 0) {
+        container.innerHTML = `<div class="no-results"><p>No employees found matching your search criteria.</p></div>`;
+        return;
+    }
+
+    let html = `<table class="employee-table"><thead><tr><th>Employee ID</th><th>Name</th><th>RFID Tag</th><th>Department</th><th>Status</th></tr></thead><tbody>`;
+    employees.forEach(emp => {
+        const rfidDisplay = emp.rfid_tag ? `<span class="rfid-tag">${emp.rfid_tag}</span>` : `<span style="color:#999;">Not assigned</span>`;
+        const dept = getDepartmentName(emp.department_id);
+        html += `<tr><td><strong>${emp.ashima_id}</strong></td><td>${emp.name}</td><td style="text-align:center;">${rfidDisplay}</td><td style="text-align:center;">${dept}</td><td style="text-align:center;"><span class="status-active">Active</span></td></tr>`;
+    });
+    html += `</tbody></table>`;
+
+    if (totalPages > 1) {
+        html += `<div class="pagination-wrapper">`;
+        if (page > 1) html += `<button class="page-btn" data-page="${page - 1}">Prev</button>`;
+        const start = Math.max(1, page - 2);
+        const end = Math.min(totalPages, page + 2);
+        for (let i = start; i <= end; i++) {
+            html += i === page ? `<span class="active">${i}</span>` : `<button class="page-btn" data-page="${i}">${i}</button>`;
+        }
+        if (page < totalPages) html += `<button class="page-btn" data-page="${page + 1}">Next</button>`;
+        html += `</div>`;
+    }
+
+    container.innerHTML = html;
+
+    container.querySelectorAll('.page-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            loadEmployees(parseInt(this.getAttribute('data-page'), 10));
+        });
+    });
+}
+
+function toggleDropdown(id) {
+    const menu = document.getElementById(id);
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+function toggleUserMenu() {
+    const menu = document.getElementById('userMenu');
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+document.addEventListener('click', function(e) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.getAttribute('data-action');
+    if (action === 'logout') { e.preventDefault(); if (confirm('Logout?')) { clearSession(); window.location.href = '../index.html'; } }
+    if (action === 'toggleDropdown') { e.preventDefault(); toggleDropdown(el.getAttribute('data-target')); }
+    if (action === 'toggleUserMenu') { e.preventDefault(); toggleUserMenu(); }
+});
+
+window.addEventListener('click', function(e) {
+    const userBtn = document.querySelector('.user-btn');
+    const userMenu = document.getElementById('userMenu');
+    if (userBtn && userMenu && !userBtn.contains(e.target) && !userMenu.contains(e.target)) userMenu.style.display = 'none';
+});
+</script>
+</body>
+</html>

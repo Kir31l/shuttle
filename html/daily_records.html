@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>EASTWEST Shuttle - Records</title>
+    <link rel="stylesheet" href="../css/style.css?v=2">
+    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+    <link rel="icon" type="image/webp" href="../img/logo.webp">
+</head>
+<body class="dashboard">
+<aside class="sidebar">
+    <div class="logo">EW Shuttle System</div>
+    <ul class="menu">
+        <li><a href="dashboard.html"><strong>Dashboard</strong></a></li>
+        <li id="accountsMenu"><a href="Account.html">Accounts</a></li>
+        <li>
+            <div class="dropdown-btn" data-action="toggleDropdown" data-target="shuttleMenu">Shuttle ▾</div>
+            <ul class="dropdown-menu" id="shuttleMenu"></ul>
+        </li>
+        <li class="active" id="recordsMenu"><a href="daily_records.html">Records</a></li>
+        <li id="employeeSearchMenu"><a href="employee_search.html">Employee Search</a></li>
+    </ul>
+    <div class="dashboard-sidebar-footer">
+        <img src="../img/sidelogo.webp" alt="EASTWEST Logo" class="sidebar-footer-logo">
+    </div>
+</aside>
+<div class="main">
+    <header class="topbar">
+        <h1>Daily Records</h1>
+        <div class="user-dropdown">
+            <button class="user-btn" data-action="toggleUserMenu">
+                <span id="currentUserDisplay">Loading...</span> ▾
+            </button>
+            <ul class="user-menu" id="userMenu">
+                <li><a href="#" id="logoutLink" data-action="logout">Logout</a></li>
+            </ul>
+        </div>
+    </header>
+    <main class="content">
+        <div class="top-controls" style="display: flex; justify-content: space-between; align-items: flex-end; gap: 20px;">
+            <div class="filter-bar">
+                <div class="filter-group">
+                    <label>From</label>
+                    <input type="date" id="fromDate">
+                </div>
+                <div class="filter-group">
+                    <label>To</label>
+                    <input type="date" id="toDate">
+                </div>
+                <div class="filter-group">
+                    <label>Shuttle</label>
+                    <select id="shuttleFilter">
+                        <option value="">All Shuttles</option>
+                    </select>
+                </div>
+                <button type="button" class="filter-btn" id="filterBtn">Filter</button>
+                <button type="button" class="secondary-btn clear-btn" id="clearBtn">Clear</button>
+                <button class="export-btn" id="exportBtn" style="display:none; margin-left: auto;">📥 Export Excel</button>
+            </div>
+        </div>
+        <section class="chart-box3">
+            <h4>Passenger Logs — History (<span id="totalRecords">0</span> records)</h4>
+            <table id="dailyRecordsTable">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Shuttle No.</th>
+                        <th>Employee ID</th>
+                        <th>Employee Name</th>
+                    </tr>
+                </thead>
+                <tbody id="recordsBody">
+                    <tr><td colspan="5" style="text-align:center;color:#999;padding:20px;">Loading records...</td></tr>
+                </tbody>
+            </table>
+            <div class="pagination-wrapper">
+                <button id="prevPageBtn" class="page-btn">← Prev</button>
+                <div id="pageNumbersContainer"></div>
+                <button id="nextPageBtn" class="page-btn">Next →</button>
+            </div>
+        </section>
+    </main>
+</div>
+<script src="../js/employees.js"></script>
+<script src="../js/data.js"></script>
+<script>
+let allRecords = [];
+let currentPage = 1;
+const PER_PAGE = 10;
+
+document.addEventListener('DOMContentLoaded', function() {
+    const user = requireAuth();
+    if (!user) return;
+    checkRolePermissions(user);
+    populateShuttleMenu();
+
+    if (user.role === 'Super Admin' || user.role === 'Admin') {
+        document.getElementById('exportBtn').style.display = 'inline-block';
+    }
+
+    initializeDateInputs();
+    populateShuttleFilter();
+    loadRecords();
+
+    document.getElementById('filterBtn').addEventListener('click', applyFilters);
+    document.getElementById('clearBtn').addEventListener('click', clearFilters);
+    document.getElementById('exportBtn').addEventListener('click', exportExcel);
+
+    try {
+        const bc = new BroadcastChannel('rfid_scan_channel');
+        bc.onmessage = () => loadRecords();
+    } catch (e) {}
+});
+
+function initializeDateInputs() {
+    const today = new Date();
+    const thirtyDaysAgo = new Date(today);
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    document.getElementById('toDate').valueAsDate = today;
+    document.getElementById('fromDate').valueAsDate = thirtyDaysAgo;
+}
+
+function populateShuttleFilter() {
+    const sel = document.getElementById('shuttleFilter');
+    SHUTTLES.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.shuttle_no;
+        opt.textContent = `Shuttle ${s.shuttle_no}`;
+        sel.appendChild(opt);
+    });
+}
+
+function loadRecords(fromDate, toDate, shuttleNo) {
+    fromDate = fromDate || document.getElementById('fromDate').value;
+    toDate = toDate || document.getElementById('toDate').value;
+    shuttleNo = shuttleNo || document.getElementById('shuttleFilter').value;
+    allRecords = getRecords(fromDate, toDate, shuttleNo || '');
+    displayPaginatedRecords();
+    document.getElementById('totalRecords').textContent = allRecords.length;
+}
+
+function displayPaginatedRecords() {
+    const tbody = document.getElementById('recordsBody');
+    if (!allRecords || allRecords.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#999;padding:20px;">No records found in the selected date range.</td></tr>';
+        updatePagination();
+        return;
+    }
+    const page = paginate(allRecords, currentPage, PER_PAGE);
+    let html = '';
+    page.forEach(r => {
+        const dt = new Date((r.date || '') + 'T' + (r.time || '00:00:00'));
+        const date = dt.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
+        const time = dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Manila' });
+        html += `<tr><td>${date}</td><td>${time}</td><td>Shuttle ${r.shuttle_no}</td><td>${r.employee_id}</td><td>${escapeHtml(r.employee_name || 'Unknown')}</td></tr>`;
+    });
+    tbody.innerHTML = html;
+    updatePagination();
+}
+
+function updatePagination() {
+    const tp = getTotalPages(allRecords, PER_PAGE);
+    const container = document.getElementById('pageNumbersContainer');
+    container.innerHTML = '';
+    document.getElementById('prevPageBtn').disabled = currentPage === 1;
+    document.getElementById('nextPageBtn').disabled = currentPage === tp;
+    const start = Math.max(1, currentPage - 2);
+    const end = Math.min(tp, start + 4);
+    for (let i = start; i <= end; i++) {
+        const btn = document.createElement('button');
+        btn.textContent = i;
+        btn.className = 'page-btn' + (i === currentPage ? ' active' : '');
+        btn.addEventListener('click', () => { currentPage = i; displayPaginatedRecords(); });
+        container.appendChild(btn);
+    }
+}
+
+document.getElementById('prevPageBtn').addEventListener('click', function() {
+    if (currentPage > 1) { currentPage--; displayPaginatedRecords(); }
+});
+document.getElementById('nextPageBtn').addEventListener('click', function() {
+    const tp = getTotalPages(allRecords, PER_PAGE);
+    if (currentPage < tp) { currentPage++; displayPaginatedRecords(); }
+});
+
+function applyFilters() {
+    const fromDate = document.getElementById('fromDate').value;
+    const toDate = document.getElementById('toDate').value;
+    if (!fromDate || !toDate) { alert('Please select both from and to dates'); return; }
+    currentPage = 1;
+    loadRecords(fromDate, toDate, document.getElementById('shuttleFilter').value);
+}
+
+function clearFilters() {
+    initializeDateInputs();
+    currentPage = 1;
+    loadRecords();
+}
+
+function exportExcel() {
+    const table = document.getElementById('dailyRecordsTable');
+    const wb = XLSX.utils.table_to_book(table, { sheet: 'Shuttle Logs' });
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    XLSX.writeFile(wb, `shuttle_logs_${today}.xlsx`);
+}
+
+function toggleDropdown(id) {
+    const menu = document.getElementById(id);
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+function toggleUserMenu() {
+    const menu = document.getElementById('userMenu');
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+document.addEventListener('click', function(e) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.getAttribute('data-action');
+    if (action === 'logout') {
+        e.preventDefault();
+        if (confirm('Logout?')) {
+            clearSession();
+            window.location.href = '../index.html';
+        }
+    }
+    if (action === 'toggleDropdown') { e.preventDefault(); toggleDropdown(el.getAttribute('data-target')); }
+    if (action === 'toggleUserMenu') { e.preventDefault(); toggleUserMenu(); }
+});
+
+window.addEventListener('click', function(e) {
+    const userBtn = document.querySelector('.user-btn');
+    const userMenu = document.getElementById('userMenu');
+    if (userBtn && userMenu && !userBtn.contains(e.target) && !userMenu.contains(e.target)) {
+        userMenu.style.display = 'none';
+    }
+});
+</script>
+</body>
+</html>

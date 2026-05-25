@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>EASTWEST Shuttle - Shuttle Overview</title>
+    <link rel="stylesheet" href="../css/style.css?v=2">
+    <link rel="icon" type="image/webp" href="../img/logo.webp">
+</head>
+<body class="dashboard shuttle-page">
+<aside class="sidebar">
+    <div class="logo">EW Shuttle System</div>
+    <ul class="menu">
+        <li><a href="dashboard.html"><strong>Dashboard</strong></a></li>
+        <li id="accountsMenu"><a href="Account.html">Accounts</a></li>
+        <li class="active">
+            <div class="dropdown-btn" data-action="toggleDropdown" data-target="shuttleMenu">Shuttle ▾</div>
+            <ul class="dropdown-menu" id="shuttleMenu"></ul>
+        </li>
+        <li id="recordsMenu"><a href="daily_records.html">Records</a></li>
+        <li id="employeeSearchMenu"><a href="employee_search.html">Employee Search</a></li>
+    </ul>
+    <div class="dashboard-sidebar-footer">
+        <img src="../img/sidelogo.webp" alt="EASTWEST Logo" class="sidebar-footer-logo">
+    </div>
+</aside>
+<div class="main">
+    <header class="topbar">
+        <h1>Shuttle Overview</h1>
+        <div class="user-dropdown">
+            <button class="user-btn" data-action="toggleUserMenu">
+                <span id="currentUserDisplay">Loading...</span> ▾
+            </button>
+            <ul class="user-menu" id="userMenu">
+                <li><a href="#" id="logoutLink" data-action="logout">Logout</a></li>
+            </ul>
+        </div>
+    </header>
+    <main class="content">
+        <div class="top-controls">
+            <h2>All Shuttles</h2>
+            <span id="liveBadge" class="realtime-badge">LIVE</span>
+        </div>
+
+        <div class="shuttle-grid" id="shuttleGrid"></div>
+    </main>
+</div>
+
+<script src="../js/employees.js"></script>
+<script src="../js/data.js"></script>
+<script>
+let user = null;
+
+document.addEventListener('DOMContentLoaded', function() {
+    user = requireAuth();
+    if (!user) return;
+    checkRolePermissions(user);
+    populateShuttleMenu();
+    renderAllShuttles();
+    setInterval(renderAllShuttles, 3000);
+
+    try {
+        const bc = new BroadcastChannel('shuttle_update');
+        bc.onmessage = () => renderAllShuttles();
+    } catch (e) {}
+
+    try {
+        const bc = new BroadcastChannel('rfid_scan_channel');
+        bc.onmessage = () => renderAllShuttles();
+    } catch (e) {}
+});
+
+function renderAllShuttles() {
+    const today = new Date().toISOString().slice(0, 10);
+    const records = loadRecords();
+    const todayRecs = records.daily_records.filter(r => r.date === today);
+    const accounts = loadAccounts();
+    const grid = document.getElementById('shuttleGrid');
+    if (!grid) return;
+
+    const counts = {};
+    todayRecs.forEach(r => {
+        const no = r.shuttle_no;
+        if (!counts[no]) counts[no] = 0;
+        counts[no]++;
+    });
+
+    const sorted = [...SHUTTLES].sort((a, b) => a.shuttle_no - b.shuttle_no);
+
+    grid.innerHTML = '';
+    sorted.forEach(s => {
+        const count = counts[s.shuttle_no] || 0;
+        const driver = accounts.find(a => a.role === 'Driver' && a.shuttle_no === s.shuttle_no) || null;
+        const route = ROUTES.find(r => r.id === s.shuttle_no) || null;
+        const isActive = driver ? true : count > 0;
+
+        const card = document.createElement('div');
+        card.className = 'shuttle-card';
+        card.innerHTML = `
+            <div class="shuttle-card-header">
+                <h4>Shuttle ${s.shuttle_no}</h4>
+                <span class="status-badge ${isActive ? 'status-active' : 'status-offline'}">${isActive ? 'ACTIVE' : 'OFFLINE'}</span>
+            </div>
+            <div class="shuttle-card-body">
+                <div class="info-grid">
+                    <div><span class="info-label">Plate No.</span><span class="info-value">${escapeHtml(s.plate_no)}</span></div>
+                    <div><span class="info-label">Capacity</span><span class="info-value">${s.max_capacity}</span></div>
+                    <div><span class="info-label">Driver</span><span class="info-value">${driver ? escapeHtml(driver.username) : 'Not assigned'}</span></div>
+                    <div><span class="info-label">Today's Passengers</span><span class="info-value large">${count}</span></div>
+                </div>
+                ${route ? `
+                <div class="route-section">
+                    <div class="route-label">Route</div>
+                    <div class="route-name">${escapeHtml(route.name)}</div>
+                    <div class="route-path">${escapeHtml(route.pickup_point)} → ${escapeHtml(route.dropoff_point)}</div>
+                </div>` : ''}
+            </div>`;
+        grid.appendChild(card);
+    });
+}
+
+function toggleDropdown(id) {
+    const menu = document.getElementById(id);
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+function toggleUserMenu() {
+    const menu = document.getElementById('userMenu');
+    if (menu) menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+}
+
+window.addEventListener('click', function(e) {
+    const userBtn = document.querySelector('.user-btn');
+    const userMenu = document.getElementById('userMenu');
+    if (userBtn && userMenu && !userBtn.contains(e.target) && !userMenu.contains(e.target)) {
+        userMenu.style.display = 'none';
+    }
+});
+
+document.addEventListener('click', function(e) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.getAttribute('data-action');
+    switch(action) {
+        case 'toggleDropdown':
+            e.preventDefault();
+            toggleDropdown(el.getAttribute('data-target'));
+            break;
+        case 'toggleUserMenu':
+            e.preventDefault();
+            toggleUserMenu();
+            break;
+        case 'logout':
+            e.preventDefault();
+            if (confirm('Logout?')) {
+                const display = document.getElementById('currentUserDisplay');
+                const username = display ? display.textContent.split('(')[0].trim() : '';
+                try {
+                    const bc = new BroadcastChannel('auth_channel');
+                    bc.postMessage({type: 'logout', username});
+                    bc.close();
+                } catch (err) {}
+                clearSession();
+                window.location.href = '../index.html';
+            }
+            break;
+    }
+});
+</script>
+</body>
+</html>

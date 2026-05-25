@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Login Flow Tester</title></head>
+<body style="font-family:Arial;padding:20px;background:#f6f8fb;">
+  <h3>Login Flow Fetch Tester</h3>
+  <p>This will POST to <code>../php/login_process.php</code> and show the raw response (no redirects).</p>
+  <label>Username <input id="u" value="superadmin"></label>
+  <label>Password <input id="p" value="password123"></label>
+  <button id="run">Send fetch POST (no redirect)</button>
+  <pre id="out" style="background:#fff;padding:10px;border:1px solid #ddd;border-radius:6px;margin-top:10px;max-height:400px;overflow:auto"></pre>
+
+  <script>
+    document.getElementById('run').addEventListener('click', async ()=>{
+      const u=document.getElementById('u').value;
+      const p=document.getElementById('p').value;
+      const out=document.getElementById('out');
+      out.textContent='Sending...';
+      try{
+        const res = await fetch('../php/login_process.php', {
+          method: 'POST',
+          headers: {'Content-Type':'application/x-www-form-urlencoded'},
+          body: `username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}`,
+          redirect: 'manual'
+        });
+        let hdrs='';
+        for(const [k,v] of res.headers){ hdrs+=k+': '+v+'\n'; }
+        const body = await res.text();
+        out.textContent = `Status: ${res.status} ${res.statusText}\n\nHeaders:\n${hdrs}\nBody:\n${body}`;
+      }catch(err){ out.textContent='Fetch error: '+err }
+    });
+  </script>
+</body>
+</html>

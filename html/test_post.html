@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Test POST</title>
+  <style>body{font-family:Arial,Helvetica,sans-serif;padding:20px;background:#f6f8fb}</style>
+</head>
+<body>
+  <h3>Test POST to server</h3>
+  <p>Use the form below to POST to <code>../php/test_method.php</code>. If this returns 405, the server is blocking POSTs.</p>
+  <form method="POST" action="../php/test_method.php">
+    <label>Sample field: <input name="sample" value="hello"></label>
+    <button type="submit">Submit (HTML POST)</button>
+  </form>
+
+  <hr>
+  <button id="fetchPost">Send fetch POST</button>
+  <pre id="output" style="white-space:pre-wrap;background:#fff;padding:12px;border-radius:6px;border:1px solid #ddd;margin-top:12px;max-height:300px;overflow:auto;"></pre>
+
+  <script>
+    document.getElementById('fetchPost').addEventListener('click', async ()=>{
+      try{
+        const res = await fetch('../php/test_method.php', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({x:1})});
+        const txt = await res.text();
+        document.getElementById('output').textContent = `Status: ${res.status} ${res.statusText}\n\n${txt}`;
+      }catch(err){
+        document.getElementById('output').textContent = 'Fetch error: '+err;
+      }
+    });
+  </script>
+</body>
+</html>
